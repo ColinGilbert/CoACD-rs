@@ -76,7 +76,7 @@ impl CoacdParaneters {
     pub const VERY_FAST: Self = Self {
         concavity_threshold: 0.1,
         resolution: 500,
-        merge_convex_hulls: false,
+        merge_convex_hulls: true,
         max_convex_hulls: None,
         pca: false,
         rv_k: 0.3,
@@ -93,7 +93,7 @@ impl CoacdParaneters {
     pub const FAST: Self = Self {
         concavity_threshold: 0.075,
         resolution: 1000,
-        merge_convex_hulls: false,
+        merge_convex_hulls: true,
         max_convex_hulls: None,
         pca: false,
         rv_k: 0.3,
@@ -110,7 +110,7 @@ impl CoacdParaneters {
     pub const MEDIUM: Self = Self {
         concavity_threshold: 0.05,
         resolution: 2000,
-        merge_convex_hulls: false,
+        merge_convex_hulls: true,
         max_convex_hulls: None,
         pca: false,
         rv_k: 0.3,
@@ -128,7 +128,7 @@ impl CoacdParaneters {
     pub const SLOW: Self = Self {
         concavity_threshold: 0.025,
         resolution: 5000,
-        merge_convex_hulls: false,
+        merge_convex_hulls: true,
         max_convex_hulls: None,
         pca: false,
         rv_k: 0.3,
@@ -146,7 +146,7 @@ impl CoacdParaneters {
     pub const VERY_SLOW: Self = Self {
         concavity_threshold: 0.01,
         resolution: 10000,
-        merge_convex_hulls: false,
+        merge_convex_hulls: true,
         max_convex_hulls: None,
         pca: false,
         rv_k: 0.3,
