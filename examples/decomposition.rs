@@ -5,17 +5,26 @@ use bevy::{
     light::{DirectionalLightShadowMap, NotShadowCaster},
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
-    scene::SceneInstanceReady,
+    world_serialization::WorldInstanceReady,
 };
 use bevy_obj::ObjPlugin;
 use coacd::{Coacd, mesh::IndexedMesh, parameters::CoacdParaneters};
-use rand::{Rng, rng};
+use rand::{RngExt, rng};
 
 fn main() {
     let mut app = App::new();
 
     // Add some plugins.
-    app.add_plugins((DefaultPlugins, ObjPlugin));
+    app.add_plugins((
+        DefaultPlugins.set(WindowPlugin {
+            primary_window: Some(Window {
+                title: "App".to_string(),
+                ..default()
+            }),
+            ..default()
+        }),
+        ObjPlugin,
+    ));
 
     // Disable shadow casting for all meshes.
     app.register_required_components::<Mesh3d, NotShadowCaster>();
@@ -39,19 +48,19 @@ struct SourceMesh;
 fn setup(mut commands: Commands, assets: ResMut<AssetServer>) {
     // Spawn some 3D models to decompose.
     commands.spawn((
-        SceneRoot(assets.load("SquareRing.obj")),
+        WorldAssetRoot(assets.load("SquareRing.obj")),
         Transform::from_xyz(-4.25, 1.5, 0.0).with_scale(Vec3::splat(0.75)),
         SourceMesh,
         Rotating,
     ));
     commands.spawn((
-        SceneRoot(assets.load("SnowFlake.obj")),
+        WorldAssetRoot(assets.load("SnowFlake.obj")),
         Transform::from_xyz(0.0, 1.5, 0.0).with_scale(Vec3::splat(0.03)),
         SourceMesh,
         Rotating,
     ));
     commands.spawn((
-        SceneRoot(assets.load("Octocat-v2.obj")),
+        WorldAssetRoot(assets.load("Octocat-v2.obj")),
         Transform::from_xyz(4.25, 1.0, 0.0),
         SourceMesh,
         Rotating,
@@ -61,7 +70,7 @@ fn setup(mut commands: Commands, assets: ResMut<AssetServer>) {
     commands.spawn((
         DirectionalLight {
             illuminance: 60_000.0,
-            shadows_enabled: true,
+            shadow_maps_enabled: true,
             ..default()
         },
         Transform::default().looking_at(Vec3::new(-1.0, -2.5, -1.5), Vec3::Y),
@@ -89,7 +98,7 @@ fn rotate(mut query: Query<&mut Transform, With<Rotating>>, time: Res<Time>) {
 }
 
 fn spawn_convex_decomposition(
-    ready: On<SceneInstanceReady>,
+    ready: On<WorldInstanceReady>,
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -101,8 +110,10 @@ fn spawn_convex_decomposition(
 
     for (mesh, material) in mesh_query.iter_many(child_query.iter_descendants(ready.entity)) {
         // Set the material of the source mesh to be white.
-        let material = materials.get_mut(material.id()).unwrap();
-        material.base_color = Color::WHITE;
+        {
+            let mut material = materials.get_mut(material.id()).unwrap();
+            material.base_color = Color::WHITE;
+        }
 
         // Extract the mesh data.
         let mesh = meshes.get(mesh.id()).unwrap();

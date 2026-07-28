@@ -5,7 +5,7 @@ use hashbrown::hash_map::Entry;
 use kiddo::{ImmutableKdTree, SquaredEuclidean};
 use obvhs::aabb::Aabb;
 use quickhull::ConvexHull3dError;
-use rand::{Rng, SeedableRng, distr::Uniform, rngs::StdRng};
+use rand::{RngExt, SeedableRng, distr::Uniform, rngs::StdRng};
 
 use crate::{Plane, PlaneSide, collections::HashMap, hashable_partial_eq::HashablePartialEq, math};
 
@@ -44,8 +44,8 @@ impl IndexedMesh {
         if self.vertices.len() < 4 {
             return Ok(IndexedMesh::default());
         }
-        quickhull::ConvexHull3d::try_from_points(&self.vertices, None).map(|hull| {
-            let (vertices, indices) = hull.vertices_indices();
+        quickhull::ConvexTriangleMesh::try_from_points(&self.vertices, None).map(|hull| {
+            let (vertices, indices) = hull.into_parts();
             IndexedMesh { vertices, indices }
         })
     }
@@ -235,8 +235,9 @@ impl IndexedMesh {
             resolution = ((resolution as f32 * (surface_area / base)) as u32).max(min_samples);
         }
 
+        // Seeded from `seed`, so sampling is deterministic for a given seed.
         let mut rng = StdRng::seed_from_u64(seed);
-        let seed_dist = Uniform::<u32>::new(0, 1000).unwrap();
+        let offset_dist = Uniform::<f32>::new(0.0, 1.0).unwrap();
 
         for (i, tri) in self.indices.iter().enumerate() {
             let v0 = self.vertices[tri[0] as usize];
@@ -267,7 +268,9 @@ impl IndexedMesh {
                 )
             };
 
-            let seed = rng.sample(seed_dist);
+            // A per-triangle starting offset into the R2 sequence. This must be fractional,
+            // as the sequence is taken modulo 1, so an integer offset would cancel out entirely.
+            let offset = rng.sample(offset_dist);
 
             for k in 0..num_samples {
                 // Here, the C++ implementation uses quasirandom i4_sobol samples for even coverage,
@@ -276,7 +279,7 @@ impl IndexedMesh {
                 // We deviate from that by using a low-discrepancy R2 sequence for all samples.
                 // This gives us even coverage with minimal noise or artifacts, while being
                 // much simpler and faster to compute.
-                let [a, b] = r2_sequence(k, seed);
+                let [a, b] = r2_sequence(k, offset);
 
                 // Barycentric coordinates
                 let sqrt_a = a.sqrt();
@@ -311,13 +314,16 @@ impl IndexedMesh {
 
 /// R2 sequence in 2D, as described in "The Unreasonable Effectiveness of Quasirandom Sequences"
 /// https://extremelearning.com.au/unreasonable-effectiveness-of-quasirandom-sequences/
-fn r2_sequence(n: u32, seed: u32) -> [f32; 2] {
+///
+/// `offset` is the starting point of the sequence, and must be in `[0, 1)`.
+fn r2_sequence(n: u32, offset: f32) -> [f32; 2] {
     // Inverse of the plastic constant.
     const FRAC_1_PLASTIC: f32 = 0.754_877_7;
     /// Square of the inverse of the plastic constant.
     const FRAC_1_PLASTIC_SQUARED: f32 = 0.569_840_3;
+    debug_assert!((0.0..1.0).contains(&offset));
     [
-        (seed as f32 + FRAC_1_PLASTIC * n as f32) % 1.0,
-        (seed as f32 + FRAC_1_PLASTIC_SQUARED * n as f32) % 1.0,
+        (offset + FRAC_1_PLASTIC * n as f32).fract(),
+        (offset + FRAC_1_PLASTIC_SQUARED * n as f32).fract(),
     ]
 }

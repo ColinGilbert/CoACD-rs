@@ -4,27 +4,26 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-glam = { version = "0.30", features = ["approx"] }
-glam_matrix_extras = { version = "0.1", features = [
+glam = { version = "0.32", features = ["approx"] }
+glam_matrix_extras = { git = "https://github.com/Jondolf/glam_matrix_extras", features = [
     "std",
     "f32",
 ], default-features = false }
 approx = "0.5"
-quickhull = { git = "https://github.com/Jondolf/quickhull-rs" }
+quickhull = { git = "https://github.com/Jondolf/quickhull" }
 spade = "2.15"
-# For glam 0.30
-obvhs = { git = "https://github.com/diquah/obvhs" }
-hashbrown = "0.16"
+obvhs = { version = "0.3" }
+hashbrown = "0.17"
 foldhash = "0.2"
-rand = "0.9"
+rand = "0.10"
 kiddo = "5.2"
 thiserror = "2.0"
 rayon = "1.9"
 
 [dev-dependencies]
 # For test scenes and rendering
-bevy = { version = "0.17" }
-bevy_obj = "0.17"
+bevy = { version = "0.19" }
+bevy_obj = "0.19"
 
 # Enable a small amount of optimization in the dev profile.
 [profile.dev]

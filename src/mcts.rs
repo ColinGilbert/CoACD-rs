@@ -6,6 +6,7 @@
 
 use glam::Vec3A;
 use obvhs::aabb::Aabb;
+use rand::{rngs::StdRng, seq::SliceRandom};
 
 use crate::{Plane, cost, mesh::IndexedMesh, parameters::CoacdParaneters};
 
@@ -24,8 +25,8 @@ pub struct MonteCarloTree {
 impl MonteCarloTree {
     /// Creates a new [`MonteCarloTree`] with the given initial mesh and parameters.
     #[inline]
-    pub fn new(mesh: IndexedMesh, parameters: &CoacdParaneters) -> Self {
-        let root_node = Node::new(NodeState::new(mesh, parameters));
+    pub fn new(mesh: IndexedMesh, parameters: &CoacdParaneters, rng: &mut StdRng) -> Self {
+        let root_node = Node::new(NodeState::new(mesh, parameters, rng));
         Self {
             nodes: vec![root_node],
         }
@@ -67,7 +68,7 @@ impl MonteCarloTree {
     /// Performs [Monte Carlo Tree Search (MCTS)][MCTS] to find the optimal splitting plane.
     ///
     /// [MCTS]: https://en.wikipedia.org/wiki/Monte_Carlo_tree_search
-    pub fn search(&mut self, parameters: &CoacdParaneters) -> Option<Plane> {
+    pub fn search(&mut self, parameters: &CoacdParaneters, rng: &mut StdRng) -> Option<Plane> {
         // Start the MCTS process from the root node.
         let root_index = NodeIndex(0);
         let mut best_path = Vec::new();
@@ -86,10 +87,10 @@ impl MonteCarloTree {
         // Perform MCTS iterations.
         for _ in 0..parameters.mcts_iterations {
             // Select a node to expand using the tree policy.
-            let selected_index = self.tree_policy(initial_cost, parameters);
+            let selected_index = self.tree_policy(initial_cost, parameters, rng);
 
             // Simulate a random playout from the selected node.
-            let reward = self.default_policy(selected_index, &mut current_path, parameters);
+            let reward = self.default_policy(selected_index, &mut current_path, parameters, rng);
 
             // Backpropagate the reward up the tree.
             self.backpropagate(selected_index, reward, &current_path, &mut best_path);
@@ -123,11 +124,19 @@ impl MonteCarloTree {
 
     /// Expands the given node by adding a new child node with a random move.
     #[inline]
-    fn expand_node(&mut self, node_index: NodeIndex, parameters: &CoacdParaneters) -> NodeIndex {
+    fn expand_node(
+        &mut self,
+        node_index: NodeIndex,
+        parameters: &CoacdParaneters,
+        rng: &mut StdRng,
+    ) -> NodeIndex {
         let node = &mut self.nodes[node_index.0 as usize];
 
         // Create the next state by performing a random move.
-        if let Some(next_state) = node.state.get_next_state_with_random_choice(parameters) {
+        if let Some(next_state) = node
+            .state
+            .get_next_state_with_random_choice(parameters, rng)
+        {
             // Add the new node to the tree and return its index.
             self.add_node_with_parent(node_index, next_state)
         } else {
@@ -143,8 +152,10 @@ impl MonteCarloTree {
         node_index: NodeIndex,
         current_path: &mut Vec<Plane>,
         parameters: &CoacdParaneters,
+        rng: &mut StdRng,
     ) -> f32 {
-        let current_state = &mut self.nodes[node_index.0 as usize].state;
+        let mut current_state = self.nodes[node_index.0 as usize].state.clone();
+        let current_state = &mut current_state;
 
         // Store planes here to avoid reallocating every iteration.
         let mut planes = Vec::new();
@@ -202,11 +213,13 @@ impl MonteCarloTree {
                 clip_result.positive_mesh,
                 clip_result.positive_aabb,
                 parameters,
+                rng,
             );
             let negative_part = Part::new(
                 clip_result.negative_mesh,
                 clip_result.negative_aabb,
                 parameters,
+                rng,
             );
             current_state.current_parts.push(positive_part);
             current_state.current_parts.push(negative_part);
@@ -228,7 +241,12 @@ impl MonteCarloTree {
     ///
     /// This involves traversing the tree using the UCB formula until a node
     /// that is not fully expanded or is terminal is found.
-    fn tree_policy(&mut self, initial_cost: f32, parameters: &CoacdParaneters) -> NodeIndex {
+    fn tree_policy(
+        &mut self,
+        initial_cost: f32,
+        parameters: &CoacdParaneters,
+        rng: &mut StdRng,
+    ) -> NodeIndex {
         // Start from the root node.
         let mut current_index = NodeIndex(0);
 
@@ -242,7 +260,7 @@ impl MonteCarloTree {
 
             // If the current node is not fully expanded, expand it.
             if !current_node.is_fully_expanded() {
-                return self.expand_node(current_index, parameters);
+                return self.expand_node(current_index, parameters, rng);
             }
 
             // Otherwise, move to the best child node.
@@ -379,11 +397,11 @@ pub struct NodeState {
 impl NodeState {
     /// Creates a new [`NodeState`] with the given initial mesh and parameters.
     #[inline]
-    pub fn new(initial_part: IndexedMesh, parameters: &CoacdParaneters) -> Self {
+    pub fn new(initial_part: IndexedMesh, parameters: &CoacdParaneters, rng: &mut StdRng) -> Self {
         let initial_aabb = initial_part.compute_aabb();
         Self::from_parts(
             vec![f32::INFINITY],
-            vec![Part::new(initial_part, initial_aabb, parameters)],
+            vec![Part::new(initial_part, initial_aabb, parameters, rng)],
         )
     }
 
@@ -445,6 +463,7 @@ impl NodeState {
     pub fn get_next_state_with_random_choice(
         &mut self,
         parameters: &CoacdParaneters,
+        rng: &mut StdRng,
     ) -> Option<NodeState> {
         let plane = self.perform_next_move();
 
@@ -481,11 +500,13 @@ impl NodeState {
                 clip_result.positive_mesh,
                 clip_result.positive_aabb,
                 parameters,
+                rng,
             );
             let negative_part = Part::new(
                 clip_result.negative_mesh,
                 clip_result.negative_aabb,
                 parameters,
+                rng,
             );
             current_parts.push(positive_part);
             current_parts.push(negative_part);
@@ -526,6 +547,7 @@ impl Part {
         current_mesh: IndexedMesh,
         current_aabb: Aabb,
         parameters: &CoacdParaneters,
+        rng: &mut StdRng,
     ) -> Self {
         // Compute candidate planes.
         let mut candidate_planes = Vec::new();
@@ -534,6 +556,10 @@ impl Part {
             parameters.mcts_max_nodes,
             &mut candidate_planes,
         );
+
+        // Shuffle the candidates so that tree expansion is not biased towards the order
+        // that `compute_axis_aligned_planes` produces them in.
+        candidate_planes.shuffle(rng);
 
         Self {
             current_mesh,

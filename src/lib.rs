@@ -56,13 +56,13 @@ impl Coacd {
 
             // Only keep the top half of the matrices.
             let mut cost_matrix = vec![f32::INFINITY; bound];
-            let mut precost_matrix = vec![f32::INFINITY; bound];
+            let mut precost_matrix = vec![0.0; bound];
 
             cost_matrix
                 .par_iter_mut()
-                .enumerate()
                 .zip(precost_matrix.par_iter_mut())
-                .for_each(|((i, cost), precost)| {
+                .enumerate()
+                .for_each(|(i, (cost, precost))| {
                     // Nearest triangle number index
                     let mut p1 = ((8.0 * i as f32 + 1.0).sqrt() as usize - 1) >> 1;
                     // Nearest triangle number from index
@@ -110,17 +110,11 @@ impl Coacd {
 
             let mut cost_size = hulls.len();
 
-            loop {
-                // Find the minimum cost in the cost matrix.
-                let Some((min_cost_i, &min_cost)) = cost_matrix
-                    .iter()
-                    .enumerate()
-                    .min_by(|a, b| a.1.partial_cmp(b.1).unwrap())
-                else {
-                    // No more hulls to merge.
-                    break;
-                };
-
+            while let Some((min_cost_i, &min_cost)) = cost_matrix
+                .iter()
+                .enumerate()
+                .min_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            {
                 if let Some(max_hulls) = self.parameters.max_convex_hulls {
                     // Stop merging if the maximum number of hulls is reached and the minimum cost is above the threshold.
                     if hulls.len() as u32 <= max_hulls
@@ -155,7 +149,7 @@ impl Coacd {
                 h = h.max(min_cost);
 
                 // Find the indices of the two hulls to merge.
-                let index = (((1 + 8 * min_cost_i) as f32).sqrt() as usize - 1) >> 1;
+                let index = ((((1 + 8 * min_cost_i) as f32).sqrt() as i32 - 1) >> 1) as usize;
                 let p1 = index + 1;
                 let p2 = min_cost_i - ((index * (index + 1)) >> 1);
 
@@ -172,7 +166,7 @@ impl Coacd {
 
                 // Update the cost matrix.
                 let hull2 = &hulls[p2];
-                let mut row_index = ((p2 - 1) * p2) >> 1;
+                let mut row_index = (p2 * p2.wrapping_sub(1)) >> 1;
 
                 // Update the costs for the affected rows.
                 for i in 0..p2 {
@@ -219,7 +213,7 @@ impl Coacd {
                     } else {
                         cost_matrix[row_index] = f32::INFINITY;
                     }
-                    row_index += 1;
+                    row_index += i;
                 }
 
                 // Remove the row and column corresponding to the merged hull.
@@ -303,9 +297,10 @@ impl Coacd {
 
                     if concavity > self.parameters.concavity_threshold {
                         // Find cutting plane using MCTS.
-                        let mut tree = mcts::MonteCarloTree::new(part.clone(), &self.parameters);
+                        let mut tree =
+                            mcts::MonteCarloTree::new(part.clone(), &self.parameters, &mut rng);
 
-                        if let Some(best_plane) = tree.search(&self.parameters) {
+                        if let Some(best_plane) = tree.search(&self.parameters, &mut rng) {
                             // Split the part using the best plane.
                             let clip_result =
                                 clip::clip(&part, &best_plane).expect("Failed to clip mesh");
@@ -341,7 +336,7 @@ impl Coacd {
 
         if self.parameters.merge_convex_hulls {
             // TODO: Don't hardcode the threshold here.
-            self.merge_convex_hulls(&mesh_parts, &mut hull_parts, 0.1);
+            self.merge_convex_hulls(&mesh_parts, &mut hull_parts, 0.01);
         }
 
         // Recover the original scale and position of the hulls.
