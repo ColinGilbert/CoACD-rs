@@ -159,6 +159,13 @@ impl IndexedMesh {
     pub fn find_convex_separating_face_plane(&self, other: &IndexedMesh) -> Option<Plane> {
         let mut plane_found = false;
 
+        // Vertices shared by two adjacent hulls lie exactly on the separating plane in exact
+        // arithmetic, but their computed signed distance is only accurate to a few ulps.
+        // Scale the tolerance by how far the geometry actually reaches from the origin.
+        let aabb = self.compute_aabb();
+        let extent = aabb.max.abs().max(aabb.min.abs()).max_element().max(1.0);
+        let epsilon = extent * f32::EPSILON * 32.0;
+
         // Check all triangles in `self` as potential separating planes.
         // TODO: Should we pick the mesh with fewer faces to iterate over?
         for tri in &self.indices {
@@ -171,7 +178,7 @@ impl IndexedMesh {
             // Find the side of the first vertex in `self` that is not on the plane.
             let mut side1 = PlaneSide::OnPlane;
             for v in self.vertices.iter().copied() {
-                let side = plane.side(v, 1e-8);
+                let side = plane.side(v, epsilon);
                 if side != PlaneSide::OnPlane {
                     side1 = side;
                     plane_found = true;
@@ -181,7 +188,7 @@ impl IndexedMesh {
 
             // Check if all vertices in `other` are on the opposite side of the plane.
             for v in other.vertices.iter().copied() {
-                let side = plane.side(v, 1e-8);
+                let side = plane.side(v, epsilon);
                 if !plane_found || side == side1 {
                     plane_found = false;
                     break;

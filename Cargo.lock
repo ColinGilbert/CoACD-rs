@@ -4570,7 +4570,7 @@ dependencies = [
 [[package]]
 name = "quickhull"
 version = "0.1.0"
-source = "git+https://github.com/Jondolf/quickhull#82fed38f3d3974bae38118c426c1df729170be9f"
+source = "git+https://github.com/Jondolf/quickhull#0c1e62c09a31cda371394246722fd655ef90323f"
 dependencies = [
  "approx",
  "foldhash 0.2.0",
