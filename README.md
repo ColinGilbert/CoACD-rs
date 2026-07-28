@@ -15,7 +15,7 @@ and there are optimizations to be made.
 ## What is CoACD?
 
 Many efficient geometry processing algorithms require convex shapes, for example in collision detection.
-Concave shapes are thus typically *decomposed* into convex parts using a convex decomposition algorithm.
+Concave shapes are thus typically _decomposed_ into convex parts using a convex decomposition algorithm.
 Exact convex decomposition is slow and tends to produce too many small parts for real-time applications,
 so approximate convex decomposition (ACD) is used instead.
 
@@ -47,9 +47,6 @@ to showcase the capabilities of the library, not how to use the APIs.
 ## Limitations
 
 - Input meshes must be manifold. No preprocessing is provided for this yet.
-- Convex hull merging is not yet fully functional, and should be disabled.
-  This can be seen in the earlier image with the rectangular ring. It will be fixed in the future.
-- Currently, non-deterministic RNG is used. This will be made deterministic in the future.
 - Results are not identical to the [C++ implementation](https://github.com/SarahWeiii/CoACD).
   This is expected, as many implementation details are different.
 - Unlike the C++ implementation, we don't provide a runnable binary application yet.
@@ -57,7 +54,7 @@ to showcase the capabilities of the library, not how to use the APIs.
 
 ## References
 
-- Xinyue Wei, Minghua Liu, et al. 2022. [Approximate Convex Decomposition for 3D Meshes with Collision-Aware Concavity and Tree Search](https://colin97.github.io/CoACD/). *ACM Transactions on Graphics (TOG)* 41, 4 (2022), 1–18.
+- Xinyue Wei, Minghua Liu, et al. 2022. [Approximate Convex Decomposition for 3D Meshes with Collision-Aware Concavity and Tree Search](https://colin97.github.io/CoACD/). _ACM Transactions on Graphics (TOG)_ 41, 4 (2022), 1–18.
 - The [CoACD](https://github.com/SarahWeiii/CoACD) C++ implementation by [SarahWeii](https://github.com/SarahWeiii).
 
 ## Licensing
