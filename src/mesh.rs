@@ -118,6 +118,73 @@ impl IndexedMesh {
         self.indices = new_indices;
     }
 
+    /// Splits the mesh into its connected components, returning one mesh per component.
+    ///
+    /// Two triangles belong to the same component if they share a vertex *index*.
+    /// Call [`merge_duplicate_vertices`](Self::merge_duplicate_vertices) first if the mesh
+    /// may contain duplicated vertex positions.
+    ///
+    /// Vertices that are not referenced by any triangle are discarded.
+    /// If the mesh is [empty](Self::is_empty), an empty vector is returned.
+    pub fn split_connected_components(&self) -> Vec<IndexedMesh> {
+        if self.is_empty() {
+            return Vec::new();
+        }
+
+        // Union-find over vertex indices, with path halving.
+        fn find(parent: &mut [u32], mut index: u32) -> u32 {
+            while parent[index as usize] != index {
+                parent[index as usize] = parent[parent[index as usize] as usize];
+                index = parent[index as usize];
+            }
+            index
+        }
+
+        fn union(parent: &mut [u32], a: u32, b: u32) {
+            let (root_a, root_b) = (find(parent, a), find(parent, b));
+            if root_a != root_b {
+                parent[root_b as usize] = root_a;
+            }
+        }
+
+        let mut parent: Vec<u32> = (0..self.vertices.len() as u32).collect();
+
+        for [t0, t1, t2] in self.indices.iter().copied() {
+            union(&mut parent, t0, t1);
+            union(&mut parent, t0, t2);
+        }
+
+        // Gather the triangles of each component, remapping vertex indices.
+        // Each vertex belongs to exactly one component.
+        let mut component_of_root = HashMap::<u32, usize>::default();
+        let mut components: Vec<IndexedMesh> = Vec::new();
+        let mut vertex_map = vec![u32::MAX; self.vertices.len()];
+
+        for triangle in self.indices.iter().copied() {
+            let root = find(&mut parent, triangle[0]);
+            let component_index = *component_of_root.entry(root).or_insert_with(|| {
+                components.push(IndexedMesh::default());
+                components.len() - 1
+            });
+            let component = &mut components[component_index];
+
+            let mut new_triangle = [0; 3];
+            for (i, vertex_index) in triangle.iter().copied().enumerate() {
+                let mapped = &mut vertex_map[vertex_index as usize];
+                if *mapped == u32::MAX {
+                    *mapped = component.vertices.len() as u32;
+                    component
+                        .vertices
+                        .push(self.vertices[vertex_index as usize]);
+                }
+                new_triangle[i] = *mapped;
+            }
+            component.indices.push(new_triangle);
+        }
+
+        components
+    }
+
     /// Computes the surface area of the mesh.
     #[inline]
     pub fn surface_area(&self) -> f32 {
@@ -203,6 +270,147 @@ impl IndexedMesh {
         }
 
         None
+    }
+
+    /// Simplifies this convex hull until it has at most `max_vertices` vertices.
+    ///
+    /// The shortest edge is repeatedly collapsed, replacing its two endpoints with their
+    /// midpoint, until few enough vertices remain. The hull is then recomputed from the
+    /// surviving points, so the result stays convex, but it is neither contained in nor
+    /// guaranteed to contain the original hull.
+    ///
+    /// `max_vertices` is clamped to at least `4`. Meshes that are already small enough
+    /// are left untouched.
+    ///
+    /// Note that this assumes the mesh is a convex hull, with each edge shared by
+    /// exactly two triangles.
+    pub fn decimate_convex_hull(&mut self, max_vertices: u32) {
+        // A convex hull needs at least a tetrahedron's worth of vertices.
+        let max_vertices = (max_vertices as usize).max(4);
+
+        if self.vertices.len() <= max_vertices {
+            return;
+        }
+
+        // Collapsing an edge appends the midpoint, so the point list only grows.
+        // The removed endpoints are masked out instead.
+        let mut points = self.vertices.clone();
+        let mut removed = vec![false; points.len()];
+
+        // Collect all edges of the mesh, with their squared lengths as costs.
+        // Edges are treated as undirected, with the larger index first.
+        let mut edges: Vec<(f32, [u32; 2])> = Vec::with_capacity(self.indices.len() * 3 / 2);
+        for tri in &self.indices {
+            for j in 0..3 {
+                let (a, b) = (tri[j], tri[(j + 1) % 3]);
+                if a > b {
+                    let cost = points[a as usize].distance_squared(points[b as usize]);
+                    edges.push((cost, [a, b]));
+                }
+            }
+        }
+
+        // Each collapse removes two points and adds one.
+        let mut vertex_count = points.len();
+
+        while vertex_count > max_vertices {
+            // Find the cheapest remaining edge, breaking ties by index for determinism.
+            let Some((min_index, &(_, edge))) = edges
+                .iter()
+                .enumerate()
+                .filter(|(_, (cost, _))| cost.is_finite())
+                .min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)))
+            else {
+                // Every edge has been collapsed already.
+                break;
+            };
+
+            let [a, b] = edge;
+            let midpoint = 0.5 * (points[a as usize] + points[b as usize]);
+
+            // Remove the endpoints and add the midpoint.
+            removed[a as usize] = true;
+            removed[b as usize] = true;
+            points.push(midpoint);
+            removed.push(false);
+
+            let new_index = points.len() as u32 - 1;
+            vertex_count -= 1;
+
+            // Collapsed edges are marked with an infinite cost.
+            edges[min_index].0 = f32::INFINITY;
+
+            // Reconnect the edges of both endpoints to the midpoint and update their costs.
+            for (cost, [first, second]) in &mut edges {
+                if [*first, *second] == edge {
+                    // A duplicate of the edge that was just collapsed.
+                    *cost = f32::INFINITY;
+                } else if *first == a || *first == b {
+                    *first = new_index;
+                    *cost = midpoint.distance_squared(points[*second as usize]);
+                } else if *second == a || *second == b {
+                    *second = *first;
+                    *first = new_index;
+                    *cost = midpoint.distance_squared(points[*second as usize]);
+                }
+            }
+        }
+
+        // Rebuild the hull from the surviving points.
+        let surviving = IndexedMesh {
+            vertices: points
+                .into_iter()
+                .zip(removed)
+                .filter_map(|(point, removed)| (!removed).then_some(point))
+                .collect(),
+            indices: Vec::new(),
+        };
+
+        if let Ok(hull) = surviving.compute_convex_hull()
+            && !hull.is_empty()
+        {
+            *self = hull;
+        }
+    }
+
+    /// Grows this convex hull by moving the vertices that lie on `plane` a distance of
+    /// `margin` away from it, along the plane normal.
+    ///
+    /// This is used to make hulls that share a face overlap slightly instead of being
+    /// flush against each other, which helps avoid objects getting wedged between them
+    /// in physics simulations. See [Stuck Inside] by Erin Catto.
+    ///
+    /// Note that this assumes the mesh is a convex hull. The hull is recomputed afterwards,
+    /// as moving a vertex out of a face can leave the old triangulation non-convex.
+    ///
+    /// [Stuck Inside]: https://box2d.org/posts/2020/04/stuck-inside/
+    pub fn extrude_convex_hull(&mut self, plane: &Plane, margin: f32) {
+        // Vertices produced by clipping against the plane lie on it up to rounding,
+        // so the tolerance only has to cover a few ulps of the hull's own extent.
+        let aabb = self.compute_aabb();
+        let epsilon = 1e-4 * aabb.diagonal().max_element();
+
+        // A convex hull lies entirely on one side of any plane through one of its faces,
+        // so the majority side tells us which way is inwards.
+        let inward: i32 = self
+            .vertices
+            .iter()
+            .map(|&v| plane.side(v, epsilon) as i32)
+            .sum();
+        let sign = if inward > 0 { 1.0 } else { -1.0 };
+        let offset = -sign * margin * plane.normal();
+
+        for vertex in &mut self.vertices {
+            if plane.side(*vertex, epsilon) == PlaneSide::OnPlane {
+                *vertex += offset;
+            }
+        }
+
+        if let Ok(hull) = self.compute_convex_hull()
+            && !hull.is_empty()
+        {
+            *self = hull;
+        }
     }
 
     /// Samples points from the surface of the mesh.

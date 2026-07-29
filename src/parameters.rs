@@ -28,6 +28,17 @@ pub struct CoacdParaneters {
     /// Whether to merge adjacent convex hulls after decomposition, potentially reducing
     /// the number of final components.
     pub merge_convex_hulls: bool,
+    /// Whether to split the input mesh into its connected components and decompose
+    /// each component independently.
+    ///
+    /// Disjoint parts can always be separated by the tree search, but doing so wastes
+    /// search iterations on cuts that are already known, so this is typically both faster
+    /// and more robust for meshes and scenes consisting of several separate shapes.
+    ///
+    /// Note that components may still be merged back together by the
+    /// [`merge_convex_hulls`](Self::merge_convex_hulls) postprocessing step
+    /// if they are close enough to each other.
+    pub split_connected_components: bool,
     /// The maximum number of convex hulls in the final decomposition.
     ///
     /// If `None`, there is no limit on the number of convex hulls.
@@ -37,6 +48,31 @@ pub struct CoacdParaneters {
     /// This may introduce convex hulls with a concavity greater than the specified
     /// `concavity_threshold`.
     pub max_convex_hulls: Option<u32>,
+    /// The maximum number of vertices per convex hull in the final decomposition.
+    ///
+    /// If `None`, hulls are left at whatever complexity they end up with after decomposition
+    /// and any postprocessing. Otherwise, hulls are [decimated] to this limit, which may reduce
+    /// their fidelity.
+    ///
+    /// This can be useful for improving performance or meeting hull size constraints
+    /// in physics engines. Note that decimating hulls too aggressively can degrade
+    /// the shapes of the hulls or even leave gaps between them.
+    ///
+    /// The maximum number of vertices is clamped to at least `4`. Hulls that are already
+    /// small enough are left untouched.
+    pub max_hull_vertices: Option<u32>,
+    /// How far to [extrude](crate::mesh::IndexedMesh::extrude_convex_hull) hulls
+    /// through the faces they share with a neighboring hull.
+    ///
+    /// If `None`, hulls are left touching exactly. Otherwise, hulls that share a face
+    /// are grown through it so that they overlap slightly, which helps avoid objects
+    /// getting wedged between them in physics simulations. See [Stuck Inside] by Erin Catto.
+    ///
+    /// The margin is relative to the size of the input: a margin of `0.01` moves a shared
+    /// face by 0.5% of the largest dimension of the input mesh's bounding box.
+    ///
+    /// **Range**: 0.0 ~ 0.05
+    pub extrude_margin: Option<f32>,
     /// Whether to use [Principal Component Analysis (PCA)](crate::point_cloud::Pca)
     /// to orient the input mesh with its principal axes before decomposition.
     ///
@@ -77,7 +113,10 @@ impl CoacdParaneters {
         concavity_threshold: 0.1,
         resolution: 500,
         merge_convex_hulls: true,
+        split_connected_components: true,
         max_convex_hulls: None,
+        max_hull_vertices: None,
+        extrude_margin: None,
         pca: false,
         rv_k: 0.3,
         mcts_iterations: 100,
@@ -94,7 +133,10 @@ impl CoacdParaneters {
         concavity_threshold: 0.075,
         resolution: 1000,
         merge_convex_hulls: true,
+        split_connected_components: true,
         max_convex_hulls: None,
+        max_hull_vertices: None,
+        extrude_margin: None,
         pca: false,
         rv_k: 0.3,
         mcts_iterations: 150,
@@ -111,7 +153,10 @@ impl CoacdParaneters {
         concavity_threshold: 0.05,
         resolution: 2000,
         merge_convex_hulls: true,
+        split_connected_components: true,
         max_convex_hulls: None,
+        max_hull_vertices: None,
+        extrude_margin: None,
         pca: false,
         rv_k: 0.3,
         mcts_iterations: 200,
@@ -129,7 +174,10 @@ impl CoacdParaneters {
         concavity_threshold: 0.025,
         resolution: 5000,
         merge_convex_hulls: true,
+        split_connected_components: true,
         max_convex_hulls: None,
+        max_hull_vertices: None,
+        extrude_margin: None,
         pca: false,
         rv_k: 0.3,
         mcts_iterations: 500,
@@ -147,7 +195,10 @@ impl CoacdParaneters {
         concavity_threshold: 0.01,
         resolution: 10000,
         merge_convex_hulls: true,
+        split_connected_components: true,
         max_convex_hulls: None,
+        max_hull_vertices: None,
+        extrude_margin: None,
         pca: false,
         rv_k: 0.3,
         mcts_iterations: 2000,

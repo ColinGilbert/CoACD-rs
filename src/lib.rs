@@ -250,6 +250,58 @@ impl Coacd {
         h
     }
 
+    /// Simplifies each convex hull to have at most `max_vertices` vertices.
+    ///
+    /// This is a hard limit for limiting the number of vertices in the hulls,
+    /// which can be important for performance reasons or to meet hull size constraints
+    /// in physics engines. Note that decimating hulls too aggressively can degrade
+    /// the shapes of the hulls or even leave gaps between them.
+    ///
+    /// `max_vertices` is clamped to at least `4`. Hulls that are already small enough
+    /// are left untouched.
+    pub fn decimate_convex_hulls(&self, hulls: &mut [IndexedMesh], max_vertices: u32) {
+        let max_vertices = max_vertices.max(4);
+
+        hulls.par_iter_mut().for_each(|hull| {
+            // Decimation rebuilds the hull from the points it leaves behind, so aiming at the limit
+            // normally lands under it, but just in case, we aim lower if needed.
+            let mut target = max_vertices;
+            while hull.vertices.len() > max_vertices as usize && target >= 4 {
+                hull.decimate_convex_hull(target);
+                target /= 2;
+            }
+        });
+    }
+
+    /// Grows each pair of convex hulls that share a face through that face by `margin`,
+    /// making them overlap slightly instead of resting exactly against each other.
+    ///
+    /// See [`IndexedMesh::extrude_convex_hull`] for details.
+    pub fn extrude_convex_hulls(&self, hulls: &mut [IndexedMesh], margin: f32) {
+        /// The distance below which two hulls are considered to be touching.
+        const TOUCHING_DISTANCE: f32 = 1e-4;
+
+        for i in 0..hulls.len() {
+            for j in (i + 1)..hulls.len() {
+                // Extruding moves vertices, so each pair is tested against the current
+                // state of both hulls, not the one they had before earlier extrusions.
+                let (before, after) = hulls.split_at_mut(j);
+                let (hull1, hull2) = (&mut before[i], &mut after[0]);
+
+                if hull1.distance_to_mesh(hull2) >= TOUCHING_DISTANCE {
+                    continue;
+                }
+
+                // Only hulls that meet along a shared face are extruded, and only
+                // along the normal of that face.
+                if let Some(plane) = hull1.find_convex_separating_face_plane(hull2) {
+                    hull1.extrude_convex_hull(&plane, margin);
+                    hull2.extrude_convex_hull(&plane, margin);
+                }
+            }
+        }
+    }
+
     /// Decomposes a mesh into approximately convex parts using the CoACD algorithm.
     ///
     /// Returns a vector of convex hulls representing the decomposed parts.
@@ -272,7 +324,20 @@ impl Coacd {
             pca.apply_transform(&mut mesh.vertices);
         }
 
-        let mut input_parts = vec![mesh];
+        // Decompose each connected component independently. The tree search could separate
+        // disjoint parts on its own, but only by spending iterations on cuts we can determine
+        // directly from the mesh connectivity.
+        //
+        // Note that this happens after normalization so that all components share the same
+        // scale, and the concavity threshold retains its meaning relative to the whole input.
+        // TODO: It could be more accurate to normalize each component separately.
+        //       Combined with a "real-world" concavity threshold, this could also
+        //       produce scale-independent results.
+        let mut input_parts = if self.parameters.split_connected_components {
+            mesh.split_connected_components()
+        } else {
+            vec![mesh]
+        };
         let mut hull_parts: Vec<IndexedMesh> = vec![];
         let mut mesh_parts: Vec<IndexedMesh> = vec![];
 
@@ -337,6 +402,16 @@ impl Coacd {
         if self.parameters.merge_convex_hulls {
             // TODO: Don't hardcode the threshold here.
             self.merge_convex_hulls(&mesh_parts, &mut hull_parts, 0.01);
+        }
+
+        // If the hulls are still too complex, decimate them to the vertex budget.
+        if let Some(max_vertices) = self.parameters.max_hull_vertices {
+            self.decimate_convex_hulls(&mut hull_parts, max_vertices);
+        }
+
+        // Extrude the hulls through their shared faces so that they overlap slightly,
+        if let Some(margin) = self.parameters.extrude_margin {
+            self.extrude_convex_hulls(&mut hull_parts, margin);
         }
 
         // Recover the original scale and position of the hulls.
