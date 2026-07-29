@@ -263,8 +263,11 @@ impl MonteCarloTree {
                 return self.expand_node(current_index, parameters, rng);
             }
 
-            // Otherwise, move to the best child node.
-            let best_child = self.best_child(current_index, true, initial_cost).unwrap();
+            // Otherwise, move to the best child node. A node whose expansions all failed to
+            // produce a child has nothing to descend into, so it is selected as it is.
+            let Some(best_child) = self.best_child(current_index, true, initial_cost) else {
+                return current_index;
+            };
             current_index = best_child;
         }
     }
@@ -371,13 +374,12 @@ impl Node {
         }
     }
 
-    /// Checks if the node is fully expanded, meaning that all possible child nodes have been created.
+    /// Checks if the node is fully expanded, meaning that each candidate plane
+    /// of the worst part has been tried.
     #[inline]
     fn is_fully_expanded(&self) -> bool {
-        let current_max_expansions = self.state.current_parts[self.state.worst_part_index]
-            .candidate_planes
-            .len();
-        self.children.len() == current_max_expansions
+        let part = &self.state.current_parts[self.state.worst_part_index];
+        part.next_candidate >= part.candidate_planes.len()
     }
 }
 
@@ -451,21 +453,22 @@ impl NodeState {
 
     /// Performs a move by taking the next available plane from the worst part.
     ///
-    /// # Panics
-    ///
-    /// Panics if there are no more candidate planes available in the worst part.
+    /// Returns `None` if the worst part has no candidate planes left to try.
     #[inline]
-    pub fn perform_next_move(&mut self) -> Plane {
+    pub fn perform_next_move(&mut self) -> Option<Plane> {
         self.current_parts[self.worst_part_index].take_next_move()
     }
 
     /// Generates the next state by performing a random move from the current state.
+    ///
+    /// Returns `None` if the move cannot be made: either the worst part has no candidate
+    /// planes left, or the hulls of the two sides of the cut could not be computed.
     pub fn get_next_state_with_random_choice(
         &mut self,
         parameters: &CoacdParaneters,
         rng: &mut StdRng,
     ) -> Option<NodeState> {
-        let plane = self.perform_next_move();
+        let plane = self.perform_next_move()?;
 
         let worst_part = &self.current_parts[self.worst_part_index];
 
@@ -572,14 +575,12 @@ impl Part {
     // TODO: This seems like it could be replaced with an iterator?
     /// Returns the next available move ([`Plane`]), and increments the internal counter.
     ///
-    /// # Panics
-    ///
-    /// Panics if there are no more candidate planes available.
+    /// Returns `None` once every candidate plane has been taken.
     #[inline]
-    fn take_next_move(&mut self) -> Plane {
-        let plane = self.candidate_planes[self.next_candidate];
+    fn take_next_move(&mut self) -> Option<Plane> {
+        let plane = *self.candidate_planes.get(self.next_candidate)?;
         self.next_candidate += 1;
-        plane
+        Some(plane)
     }
 }
 
