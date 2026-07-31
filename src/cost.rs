@@ -118,7 +118,7 @@ pub(crate) fn compute_hb(
         return f32::INFINITY;
     }
 
-    face_hausdorff_distance(mesh1, mesh2, &samples1, &samples2, &indices1, &indices2)
+    face_hausdorff_distance(mesh1, mesh2, &samples1, &samples2)
 }
 
 /// Computes the Hausdorff distance `h_b` (Eq. 2) between two meshes, given their convex hull.
@@ -160,14 +160,7 @@ pub(crate) fn compute_hb_hulls(
     // Create the merged hull to use for sampling.
     let merged_hull = hull1.merged_with(hull2);
 
-    face_hausdorff_distance(
-        &merged_hull,
-        combined_hull,
-        &samples1,
-        &samples2,
-        &indices1,
-        &indices2,
-    )
+    face_hausdorff_distance(&merged_hull, combined_hull, &samples1, &samples2)
 }
 
 /// Calls [`compute_rv`] for two meshes and returns the maximum value.
