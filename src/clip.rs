@@ -86,12 +86,21 @@ pub fn compute_plane_transform(plane: &Plane, border: &[Vec3A]) -> Option<Affine
     // Translate to the origin.
     let translation = p0;
 
-    // Compute the rotation matrix
-    // TODO: Is the normalization for `y_axis` useful here?
-    //       Mathematically, it should already be normalized.
-    let x_axis = (p0 - p1).normalize();
-    let z_axis = (p2 - p0).cross(x_axis).normalize();
-    let y_axis = z_axis.cross(x_axis).normalize();
+    // Compute the rotation matrix.
+    let normal = plane.normal().normalize();
+
+    // Keep whichever way the winding above settled on, so the section is triangulated
+    // using the same orientation as before.
+    let z_axis = if (p2 - p0).cross(p0 - p1).dot(normal) < 0.0 {
+        -normal
+    } else {
+        normal
+    };
+
+    // Any direction lying in the plane serves as the first axis.
+    let tangent = p0 - p1;
+    let x_axis = (tangent - z_axis * tangent.dot(z_axis)).normalize();
+    let y_axis = z_axis.cross(x_axis);
     let rotation = Mat3A::from_cols(x_axis, y_axis, z_axis);
 
     Some(Affine3A {
