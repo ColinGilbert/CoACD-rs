@@ -3,7 +3,7 @@
 use glam::Vec3A;
 use hashbrown::hash_map::Entry;
 use kiddo::{ImmutableKdTree, SquaredEuclidean};
-use obvhs::aabb::Aabb;
+use obvhs::{aabb::Aabb, triangle::Triangle};
 use quickhull::ConvexHull3dError;
 use rand::{RngExt, SeedableRng, distr::Uniform, rngs::StdRng};
 
@@ -30,6 +30,16 @@ impl IndexedMesh {
     #[inline]
     pub fn is_empty(&self) -> bool {
         self.vertices.is_empty() || self.indices.is_empty()
+    }
+
+    /// Returns an iterator over the triangles of the mesh in the order of the index buffer.
+    #[inline]
+    pub fn triangles(&self) -> impl Iterator<Item = Triangle> {
+        self.indices.iter().map(|tri| Triangle {
+            v0: self.vertices[tri[0] as usize],
+            v1: self.vertices[tri[1] as usize],
+            v2: self.vertices[tri[2] as usize],
+        })
     }
 
     /// Computes the axis-aligned bounding box (AABB) of the mesh.
