@@ -13,6 +13,7 @@ pub mod mcts;
 pub mod mesh;
 pub mod parameters;
 pub mod point_cloud;
+pub mod probe;
 
 pub(crate) mod collections;
 pub(crate) mod hashable_partial_eq;

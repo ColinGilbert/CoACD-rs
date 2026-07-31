@@ -53,9 +53,15 @@ const FRAC_3_PI_4: f32 = 3.0 * std::f32::consts::FRAC_1_PI / 4.0;
 #[inline]
 // TODO: Rename to `compute_rv_k` and multiply by `k` here, to prevent accidentally omitting `k`
 pub(crate) fn compute_rv(mesh1: &IndexedMesh, mesh2: &IndexedMesh) -> f32 {
-    let v1 = mesh1.signed_volume();
-    let v2 = mesh2.signed_volume();
-    (FRAC_3_PI_4 * (v1 - v2).abs()).cbrt()
+    compute_rv_from_volumes(mesh1.signed_volume(), mesh2.signed_volume())
+}
+
+/// Computes the surrogate term `r_v` (Eq. 5) from the two volumes it is built from.
+///
+/// See the [module-level documentation](crate::cost) for more details.
+#[inline]
+pub(crate) fn compute_rv_from_volumes(volume: f32, hull_volume: f32) -> f32 {
+    (FRAC_3_PI_4 * (volume - hull_volume).abs()).cbrt()
 }
 
 /// Computes the surrogate term `r_v` (Eq. 5) used to estimate the interior Hausdorff distance
@@ -161,19 +167,6 @@ pub(crate) fn compute_hb_hulls(
     let merged_hull = hull1.merged_with(hull2);
 
     face_hausdorff_distance(&merged_hull, combined_hull, &samples1, &samples2)
-}
-
-/// Calls [`compute_rv`] for two meshes and returns the maximum value.
-#[inline]
-pub(crate) fn compute_total_rv(
-    mesh1: &IndexedMesh,
-    volume_hull1: &IndexedMesh,
-    mesh2: &IndexedMesh,
-    volume_hull2: &IndexedMesh,
-) -> f32 {
-    let h_pos = compute_rv(mesh1, volume_hull1);
-    let h_neg = compute_rv(mesh2, volume_hull2);
-    h_pos.max(h_neg)
 }
 
 /// Computes the concavity metric (Eq. 6) for two meshes.

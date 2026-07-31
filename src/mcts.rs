@@ -4,13 +4,19 @@
 
 #![expect(missing_docs)]
 
+use core::cmp::Ordering;
+
 use glam::Vec3A;
 use obvhs::aabb::Aabb;
 use rand::{rngs::StdRng, seq::SliceRandom};
+use rayon::iter::{IndexedParallelIterator, IntoParallelRefIterator, ParallelIterator};
 
 use crate::{Plane, cost, mesh::IndexedMesh, parameters::CoacdParaneters};
 
 pub const MCTS_RANDOM_CUT: u32 = 1;
+
+/// How many MCTS iterations are simulated in parallel in a batch.
+const BATCH_SIZE: usize = 32;
 
 /// A Monte Carlo tree for finding optimal splitting planes using
 /// [Monte Carlo Tree Search (MCTS)][MCTS].
@@ -81,22 +87,38 @@ impl MonteCarloTree {
         let initial_cost = parameters.rv_k * cost::compute_rv(initial_mesh, &initial_hull)
             / parameters.mcts_max_depth as f32;
 
-        // Store the current path of planes during simulation.
-        let mut current_path = Vec::new();
+        // Perform MCTS iterations, a batch at a time.
+        let mut selected = Vec::with_capacity(BATCH_SIZE);
+        let mut paths: Vec<(f32, Vec<Plane>)> = Vec::with_capacity(BATCH_SIZE);
+        let mut remaining = parameters.mcts_iterations;
 
-        // Perform MCTS iterations.
-        for _ in 0..parameters.mcts_iterations {
-            // Select a node to expand using the tree policy.
-            let selected_index = self.tree_policy(initial_cost, parameters, rng);
+        while remaining > 0 {
+            let batch = remaining.min(BATCH_SIZE as u32) as usize;
+            remaining -= batch as u32;
 
-            // Simulate a random playout from the selected node.
-            let reward = self.default_policy(selected_index, &mut current_path, parameters, rng);
+            // Select nodes to expand using the tree policy.
+            selected.clear();
+            for _ in 0..batch {
+                selected.push(self.tree_policy(initial_cost, parameters, rng));
+            }
 
-            // Backpropagate the reward up the tree.
-            self.backpropagate(selected_index, reward, &current_path, &mut best_path);
+            // Simulate a random playout from every selected node in parallel.
+            paths.clear();
+            selected
+                .par_iter()
+                .map(|&index| {
+                    let mut path = Vec::new();
+                    let reward = self.default_policy(index, &mut path, parameters);
+                    (reward, path)
+                })
+                .collect_into_vec(&mut paths);
 
-            // Clear the current path for the next iteration.
-            current_path.clear();
+            // Backpropagate the rewards up the tree.
+            // This is done in the order the iterations were selected in,
+            // so the tree ends up where a sequential search would have left it.
+            for (&index, (reward, path)) in selected.iter().zip(&paths) {
+                self.backpropagate(index, *reward, path, &mut best_path);
+            }
         }
 
         // Select the best child of the root node as the final result.
@@ -148,11 +170,10 @@ impl MonteCarloTree {
     ///
     /// Returns the reward obtained from the simulation.
     fn default_policy(
-        &mut self,
+        &self,
         node_index: NodeIndex,
         current_path: &mut Vec<Plane>,
         parameters: &CoacdParaneters,
-        rng: &mut StdRng,
     ) -> f32 {
         let mut current_state = self.nodes[node_index.0 as usize].state.clone();
         let current_state = &mut current_state;
@@ -181,16 +202,18 @@ impl MonteCarloTree {
             // Clip the worst part with the selected plane.
             let clip_result = crate::clip::clip(&worst_part.current_mesh, &best_plane)
                 .expect("Wrong MCTS plane found");
+            let (Ok(positive_hull), Ok(negative_hull)) = (
+                clip_result.positive_mesh.compute_convex_hull(),
+                clip_result.negative_mesh.compute_convex_hull(),
+            ) else {
+                break;
+            };
 
-            // TODO: Can we avoid converting to a mesh here?
-            let positive_hull = clip_result
-                .positive_mesh
-                .compute_convex_hull()
-                .expect("Failed to compute convex hull");
-            let negative_hull = clip_result
-                .negative_mesh
-                .compute_convex_hull()
-                .expect("Failed to compute convex hull");
+            // Compute costs for the two new parts created by the split.
+            let positive_cost =
+                parameters.rv_k * cost::compute_rv(&clip_result.positive_mesh, &positive_hull);
+            let negative_cost =
+                parameters.rv_k * cost::compute_rv(&clip_result.negative_mesh, &negative_hull);
 
             // Remove the worst part from the current state.
             current_state
@@ -200,26 +223,19 @@ impl MonteCarloTree {
                 .current_costs
                 .remove(current_state.worst_part_index);
 
-            // Compute costs for the two new parts created by the split.
-            let positive_cost =
-                parameters.rv_k * cost::compute_rv(&clip_result.positive_mesh, &positive_hull);
-            let negative_cost =
-                parameters.rv_k * cost::compute_rv(&clip_result.negative_mesh, &negative_hull);
             current_state.current_costs.push(positive_cost);
             current_state.current_costs.push(negative_cost);
 
             // Create new parts for the two new meshes.
-            let positive_part = Part::new(
+            let positive_part = Part::for_simulation(
                 clip_result.positive_mesh,
                 clip_result.positive_aabb,
                 parameters,
-                rng,
             );
-            let negative_part = Part::new(
+            let negative_part = Part::for_simulation(
                 clip_result.negative_mesh,
                 clip_result.negative_aabb,
                 parameters,
-                rng,
             );
             current_state.current_parts.push(positive_part);
             current_state.current_parts.push(negative_part);
@@ -255,21 +271,34 @@ impl MonteCarloTree {
 
             // If the current node is terminal, return it.
             if current_node.state.is_terminal(parameters) {
-                return current_index;
+                return self.record_visit(current_index);
             }
 
             // If the current node is not fully expanded, expand it.
             if !current_node.is_fully_expanded() {
-                return self.expand_node(current_index, parameters, rng);
+                let expanded = self.expand_node(current_index, parameters, rng);
+                return self.record_visit(expanded);
             }
 
             // Otherwise, move to the best child node. A node whose expansions all failed to
             // produce a child has nothing to descend into, so it is selected as it is.
             let Some(best_child) = self.best_child(current_index, true, initial_cost) else {
-                return current_index;
+                return self.record_visit(current_index);
             };
             current_index = best_child;
         }
+    }
+
+    /// Records a visit to `node_index` and to every node above it, and returns `node_index`.
+    #[inline]
+    fn record_visit(&mut self, node_index: NodeIndex) -> NodeIndex {
+        let mut current = Some(node_index);
+        while let Some(index) = current {
+            let node = &mut self.nodes[index.0 as usize];
+            node.visit_times += 1;
+            current = node.parent;
+        }
+        node_index
     }
 
     /// Selects the best child node based on the Upper Confidence Bound (UCB) formula.
@@ -340,7 +369,6 @@ impl MonteCarloTree {
                 temp_path.push(plane);
             }
 
-            node.visit_times += 1;
             node.quality_value = node.quality_value.min(reward);
 
             current_index = node.parent;
@@ -474,10 +502,14 @@ impl NodeState {
 
         // Clip the worst part with the selected plane.
         if let Some(clip_result) = crate::clip::clip(&worst_part.current_mesh, &plane) {
-            // TODO: Can we avoid converting to a mesh here?
-            // TODO: These should never fail ideally. But if they do, we should handle it more gracefully.
             let positive_hull = clip_result.positive_mesh.compute_convex_hull().ok()?;
             let negative_hull = clip_result.negative_mesh.compute_convex_hull().ok()?;
+
+            // Compute costs for the two new parts created by the split.
+            let positive_cost =
+                parameters.rv_k * cost::compute_rv(&clip_result.positive_mesh, &positive_hull);
+            let negative_cost =
+                parameters.rv_k * cost::compute_rv(&clip_result.negative_mesh, &negative_hull);
 
             let mut current_costs = Vec::with_capacity(self.current_costs.len());
             let mut current_parts = Vec::with_capacity(self.current_parts.len());
@@ -490,11 +522,6 @@ impl NodeState {
                 }
             }
 
-            // Compute costs for the two new parts created by the split.
-            let positive_cost =
-                parameters.rv_k * cost::compute_rv(&clip_result.positive_mesh, &positive_hull);
-            let negative_cost =
-                parameters.rv_k * cost::compute_rv(&clip_result.negative_mesh, &negative_hull);
             current_costs.push(positive_cost);
             current_costs.push(negative_cost);
 
@@ -552,17 +579,29 @@ impl Part {
         parameters: &CoacdParaneters,
         rng: &mut StdRng,
     ) -> Self {
-        // Compute candidate planes.
+        let mut part = Self::for_simulation(current_mesh, current_aabb, parameters);
+
+        // Shuffle the candidates so that tree expansion is not biased towards the order
+        // that `compute_axis_aligned_planes` produces them in.
+        part.candidate_planes.shuffle(rng);
+
+        part
+    }
+
+    /// Creates a new [`Part`] for use inside a rollout, where the order
+    /// of candidate planes does not matter.
+    #[inline]
+    pub fn for_simulation(
+        current_mesh: IndexedMesh,
+        current_aabb: Aabb,
+        parameters: &CoacdParaneters,
+    ) -> Self {
         let mut candidate_planes = Vec::new();
         compute_axis_aligned_planes(
             current_aabb,
             parameters.mcts_max_nodes,
             &mut candidate_planes,
         );
-
-        // Shuffle the candidates so that tree expansion is not biased towards the order
-        // that `compute_axis_aligned_planes` produces them in.
-        candidate_planes.shuffle(rng);
 
         Self {
             current_mesh,
@@ -604,7 +643,6 @@ fn clip_by_path(
     // TODO: Can't we just have this in the loop below?
     let clip_result = crate::clip::clip(mesh, first_plane)?;
 
-    // TODO: Can we avoid converting to a mesh here?
     let positive_hull = clip_result.positive_mesh.compute_convex_hull().ok()?;
     let negative_hull = clip_result.negative_mesh.compute_convex_hull().ok()?;
 
@@ -630,7 +668,6 @@ fn clip_by_path(
         let plane = &best_path[best_path.len() - 1 - i];
         let clip_result = crate::clip::clip(&parts[worst_index], plane)?;
 
-        // TODO: Can we avoid converting to a mesh here?
         let positive_hull = clip_result.positive_mesh.compute_convex_hull().ok()?;
         let negative_hull = clip_result.negative_mesh.compute_convex_hull().ok()?;
 
@@ -880,43 +917,19 @@ fn find_best_rv_plane(
     planes: &[Plane],
     parameters: &CoacdParaneters,
 ) -> Option<Plane> {
-    if planes.is_empty() {
-        return None;
-    }
-
-    let mut best_plane = None;
-    let mut best_rv = f32::INFINITY;
-
-    for &plane in planes {
-        let Some(clip_result) = crate::clip::clip(mesh, &plane) else {
-            continue;
-        };
-
-        if clip_result.positive_mesh.vertices.is_empty()
-            || clip_result.negative_mesh.vertices.is_empty()
-        {
-            continue;
-        }
-
-        if let (Ok(positive_hull), Ok(negative_hull)) = (
-            clip_result.positive_mesh.compute_convex_hull(),
-            clip_result.negative_mesh.compute_convex_hull(),
-        ) {
-            // TODO: Technically we don't need to multiply by `rv_k` here since we're just comparing costs.
-            let rv = parameters.rv_k
-                * cost::compute_total_rv(
-                    &clip_result.positive_mesh,
-                    &positive_hull,
-                    &clip_result.negative_mesh,
-                    &negative_hull,
-                );
-
-            if rv < best_rv {
-                best_rv = rv;
-                best_plane = Some(plane);
-            }
-        }
-    }
-
-    best_plane
+    // Probe the pieces for their `r_v` cost in parallel, and find the plane with the lowest cost.
+    planes
+        .par_iter()
+        .enumerate()
+        .filter_map(|(i, plane)| {
+            let rv = crate::probe::probe_cut_cost(mesh, plane, parameters.rv_k)?;
+            Some((i, rv, *plane))
+        })
+        .min_by(|a, b| {
+            a.1.partial_cmp(&b.1)
+                .unwrap_or(Ordering::Equal)
+                // Break ties by the index of the plane to ensure deterministic behavior.
+                .then(a.0.cmp(&b.0))
+        })
+        .map(|(_, _, plane)| plane)
 }

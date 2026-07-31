@@ -16,7 +16,7 @@ use crate::{
 const DISTANCE_EPSILON_SQUARED: f32 = 1e-4;
 const AREA_EPSILON_SQUARED: f32 = 1e-12;
 const COINCIDENT_EPSILON: f32 = 1e-5;
-const ON_PLANE_EPSILON: f32 = 1e-6;
+pub(crate) const ON_PLANE_EPSILON: f32 = 1e-6;
 const SEGMENT_INTERSECTION_TOLERANCE: f32 = 1e-6;
 
 /// Computes the translation and rotation of a plane defined by three points on the given border.
