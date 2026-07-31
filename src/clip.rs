@@ -830,9 +830,6 @@ pub fn clip(mesh: &IndexedMesh, plane: &Plane) -> Option<ClipResult> {
     }
 
     // Original points in two parts
-    let mut positive_aabb = Aabb::INVALID;
-    let mut negative_aabb = Aabb::INVALID;
-
     let mut positive_index = 0;
     let mut negative_index = 0;
     let mut positive_projection = vec![0; mesh.vertices.len()];
@@ -843,15 +840,11 @@ pub fn clip(mesh: &IndexedMesh, plane: &Plane) -> Option<ClipResult> {
             positive_vertices.push(*vertex);
             positive_index += 1;
             positive_projection[i] = positive_index;
-            positive_aabb.min = positive_aabb.min.min(*vertex);
-            positive_aabb.max = positive_aabb.max.max(*vertex);
         }
         if negative_map[i] {
             negative_vertices.push(*vertex);
             negative_index += 1;
             negative_projection[i] = negative_index;
-            negative_aabb.min = negative_aabb.min.min(*vertex);
-            negative_aabb.max = negative_aabb.max.max(*vertex);
         }
     }
 
@@ -861,12 +854,7 @@ pub fn clip(mesh: &IndexedMesh, plane: &Plane) -> Option<ClipResult> {
     // Border points and triangles
     for vertex in final_border.iter().copied() {
         positive_vertices.push(vertex);
-        positive_aabb.min = positive_aabb.min.min(vertex);
-        positive_aabb.max = positive_aabb.max.max(vertex);
-
         negative_vertices.push(vertex);
-        negative_aabb.min = negative_aabb.min.min(vertex);
-        negative_aabb.max = negative_aabb.max.max(vertex);
     }
 
     // Triangles
@@ -924,27 +912,78 @@ pub fn clip(mesh: &IndexedMesh, plane: &Plane) -> Option<ClipResult> {
         cut_area += triangle_area(p0, p1, p2);
     }
 
-    Some(ClipResult {
-        positive_mesh: IndexedMesh {
+    let mut positive_mesh = IndexedMesh {
             vertices: positive_vertices,
             // TODO: Avoid this allocation.
             indices: cast_indices_isize_to_usize(positive_indices)
                 .iter()
                 .map(|[a, b, c]| [*a as u32, *b as u32, *c as u32])
                 .collect(),
-        },
-        positive_aabb,
-        negative_mesh: IndexedMesh {
+    };
+    let mut negative_mesh = IndexedMesh {
             vertices: negative_vertices,
             // TODO: Avoid this allocation.
             indices: cast_indices_isize_to_usize(negative_indices)
                 .iter()
                 .map(|[a, b, c]| [*a as u32, *b as u32, *c as u32])
                 .collect(),
-        },
+    };
+
+    // Discard unused vertices and compute the bounding boxes.
+    let positive_aabb = discard_unused_vertices(&mut positive_mesh);
+    let negative_aabb = discard_unused_vertices(&mut negative_mesh);
+
+    Some(ClipResult {
+        positive_mesh,
+        positive_aabb,
+        negative_mesh,
         negative_aabb,
         cut_area,
     })
+}
+
+/// Discards the vertices of `mesh` that no triangle references,
+/// remaps the indices accordingly, and returns the bounds of what is left.
+fn discard_unused_vertices(mesh: &mut IndexedMesh) -> Aabb {
+    /// Marks a vertex as referenced before the new indices are known.
+    const REFERENCED: u32 = u32::MAX - 1;
+    /// Marks a vertex no triangle references.
+    const UNUSED: u32 = u32::MAX;
+
+    // Mark the vertices that are referenced by triangles.
+    let mut remapped = vec![UNUSED; mesh.vertices.len()];
+    for tri in &mesh.indices {
+        for &index in tri {
+            remapped[index as usize] = REFERENCED;
+        }
+    }
+
+    // Remap the vertices and compute the new bounds.
+    let mut kept = 0;
+    let mut aabb = Aabb::INVALID;
+    for (index, slot) in remapped.iter_mut().enumerate() {
+        if *slot == UNUSED {
+            continue;
+        }
+        let vertex = mesh.vertices[index];
+        *slot = kept as u32;
+        mesh.vertices[kept] = vertex;
+        aabb.min = aabb.min.min(vertex);
+        aabb.max = aabb.max.max(vertex);
+        kept += 1;
+    }
+
+    // Truncate the vertex buffer to the number of kept vertices.
+    mesh.vertices.truncate(kept);
+
+    // Remap the triangle indices.
+    for tri in &mut mesh.indices {
+        for index in tri {
+            *index = remapped[*index as usize];
+        }
+    }
+
+    aabb
 }
 
 /// Casts a vector of `isize` arrays to a vector of `usize` arrays.
