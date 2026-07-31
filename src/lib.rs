@@ -26,10 +26,25 @@ use rand::{
     rngs::StdRng,
 };
 use rayon::iter::{
-    IndexedParallelIterator, IntoParallelIterator, IntoParallelRefMutIterator, ParallelIterator,
+    IndexedParallelIterator, IntoParallelIterator, IntoParallelRefIterator,
+    IntoParallelRefMutIterator, ParallelIterator,
 };
 
 use crate::{mesh::IndexedMesh, parameters::CoacdParaneters};
+
+/// Returns the pair of hulls the entry at `index` of a pairwise matrix belongs to.
+///
+/// Only the top half of such a matrix is kept, so entry `index` sits in the row after the
+/// largest triangular number that fits within it, and at the remainder along that row.
+#[inline]
+fn pair_from_matrix_index(index: usize) -> (usize, usize) {
+    // Nearest triangle number index
+    let row = ((8.0 * index as f32 + 1.0).sqrt() as usize - 1) >> 1;
+    // Nearest triangle number from index
+    let sum = (row * (row + 1)) >> 1;
+    // Modular arithmetic to find the other triangle index
+    (row + 1, index - sum)
+}
 
 /// The [CoACD](crate::Coacd) convex decomposition algorithm.
 pub struct Coacd {
@@ -58,24 +73,23 @@ impl Coacd {
             let mut cost_matrix = vec![f32::INFINITY; bound];
             let mut precost_matrix = vec![0.0; bound];
 
+            // Which pairs are close enough to be worth considering for a merge.
+            let mut merge_candidates = vec![false; bound];
+
             cost_matrix
                 .par_iter_mut()
-                .zip(precost_matrix.par_iter_mut())
+                .zip(merge_candidates.par_iter_mut())
                 .enumerate()
-                .for_each(|(i, (cost, precost))| {
-                    // Nearest triangle number index
-                    let mut p1 = ((8.0 * i as f32 + 1.0).sqrt() as usize - 1) >> 1;
-                    // Nearest triangle number from index
-                    let sum = (p1 * (p1 + 1)) >> 1;
-                    // Modular arithmetic to find the other triangle index
-                    let p2 = i - sum;
-                    p1 += 1;
+                .for_each(|(i, (cost, merge_candidates))| {
+                    let (p1, p2) = pair_from_matrix_index(i);
 
                     let hull1 = &hulls[p1];
                     let hull2 = &hulls[p2];
 
                     let distance = hull1.distance_to_mesh(hull2);
                     if distance < threshold {
+                        *merge_candidates = true;
+
                         let merged_mesh = hull1.merged_with(hull2);
                         let merged_hull = merged_mesh.compute_convex_hull().unwrap();
 
@@ -87,26 +101,49 @@ impl Coacd {
                             self.parameters.resolution,
                             self.parameters.rv_k,
                         );
-                        *precost = f32::max(
-                            cost::compute_concavity(
-                                &meshes[p1],
-                                hull1,
-                                self.parameters.seed,
-                                // TODDO: This should probably not be hardcoded.
-                                3000,
-                                self.parameters.rv_k,
-                            ),
-                            cost::compute_concavity(
-                                &meshes[p2],
-                                hull2,
-                                self.parameters.seed,
-                                // TODDO: This should probably not be hardcoded.
-                                3000,
-                                self.parameters.rv_k,
-                            ),
-                        );
                     }
                 });
+
+            // Determine which hulls are reached by the merge candidates,
+            // so unnecessary concavity computations can be skipped.
+            let mut reached = vec![false; hulls.len()];
+            for (i, _) in merge_candidates
+                .iter()
+                .enumerate()
+                .filter(|(_, close)| **close)
+            {
+                let (p1, p2) = pair_from_matrix_index(i);
+                reached[p1] = true;
+                reached[p2] = true;
+            }
+
+            // Compute the concavity metric for each reached hull.
+            let precosts: Vec<f32> = hulls
+                .par_iter()
+                .zip(meshes.par_iter())
+                .zip(reached.par_iter())
+                .map(|((hull, mesh), &reached)| {
+                    if !reached {
+                        return 0.0;
+                    }
+                            cost::compute_concavity(
+                        mesh,
+                        hull,
+                                self.parameters.seed,
+                                // TODDO: This should probably not be hardcoded.
+                                3000,
+                                self.parameters.rv_k,
+                    )
+                })
+                .collect();
+
+            // Update the precost matrix with the maximum concavity of the two hulls in each pair.
+            for (i, precost) in precost_matrix.iter_mut().enumerate() {
+                if merge_candidates[i] {
+                    let (p1, p2) = pair_from_matrix_index(i);
+                    *precost = precosts[p1].max(precosts[p2]);
+                    }
+            }
 
             let mut cost_size = hulls.len();
 
