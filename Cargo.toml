@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-glam = { version = "0.32", features = ["approx"] }
-glam_matrix_extras = { git = "https://github.com/Jondolf/glam_matrix_extras", features = [
+glam = { version = "0.33.12", features = ["approx"] }
+glam_matrix_extras = { git = "https://github.com/ColinGilbert/glam_matrix_extras", features = [
     "std",
     "f32",
 ], default-features = false }
@@ -18,7 +18,7 @@ foldhash = "0.2"
 rand = "0.10"
 kiddo = "5.2"
 thiserror = "2.0"
-rayon = "1.9"
+rayon = "1.12"
 
 [dev-dependencies]
 # For test scenes and rendering
