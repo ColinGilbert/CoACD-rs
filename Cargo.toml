@@ -12,7 +12,7 @@ glam_matrix_extras = { git = "https://github.com/ColinGilbert/glam_matrix_extras
 approx = "0.5"
 quickhull = { git = "https://github.com/Jondolf/quickhull" }
 spade = "2.15"
-obvhs = { version = "0.3" }
+obvhs = { version = "0.4" }
 hashbrown = "0.17"
 foldhash = "0.2"
 rand = "0.10"

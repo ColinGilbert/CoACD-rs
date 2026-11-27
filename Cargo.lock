@@ -3021,7 +3021,7 @@ dependencies = [
 [[package]]
 name = "glam_matrix_extras"
 version = "0.5.0-dev"
-source = "git+https://github.com/Jondolf/glam_matrix_extras#75a590cf264c6d1e5ed699931090b1b413f5be43"
+source = "git+https://github.com/ColinGilbert/glam_matrix_extras#9d2914b517224d22f6913b04671ec04df6af295e"
 dependencies = [
  "glam 0.33.12",
 ]
@@ -4339,9 +4339,9 @@ dependencies = [
 
 [[package]]
 name = "obvhs"
-version = "0.3.3"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf590a9310ba69b2340562d39f0c9bddd3677130bfd24a5df22941552e791bac"
+checksum = "9e079e5dff9fc17017bfb526d5b71fe077e603de662e4b22f6deb4b6b36e5895"
 dependencies = [
  "bytemuck",
  "glam 0.33.12",
