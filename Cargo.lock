@@ -2149,7 +2149,7 @@ dependencies = [
  "bevy",
  "bevy_obj",
  "foldhash 0.2.0",
- "glam 0.34.3",
+ "glam 0.33.12",
  "glam_matrix_extras 0.5.0-dev",
  "hashbrown 0.17.2",
  "kiddo",
@@ -3002,13 +3002,16 @@ name = "glam"
 version = "0.33.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
+dependencies = [
+ "approx",
+]
 
 [[package]]
 name = "glam"
 version = "0.34.3"
-source = "git+https://github.com/bitshifter/glam-rs?tag=0.34.3#26f184cbb7e6e71c35c624aad1eeb5e33d6ac88d"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "627003914c6057c9c8f0832ee4f870b5a4f599d0cfa83f4072675114860cd0ff"
 dependencies = [
- "approx",
  "bytemuck",
 ]
 
@@ -3024,9 +3027,9 @@ dependencies = [
 [[package]]
 name = "glam_matrix_extras"
 version = "0.5.0-dev"
-source = "git+https://github.com/ColinGilbert/glam_matrix_extras#ff614d481446a8218bfed9bf16f63ab2cd02c736"
+source = "git+https://github.com/ColinGilbert/glam_matrix_extras#b8615a19b68fd3ec009c8b0cd95ecd0feb2de02d"
 dependencies = [
- "glam 0.34.3",
+ "glam 0.33.12",
 ]
 
 [[package]]
